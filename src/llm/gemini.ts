@@ -17,10 +17,10 @@ export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const GEMINI_DEFAULT_MODELS = [
 	"gemini-3.5-flash-lite",
+	"gemini-3.8-flash",
+	"gemini-3.6-flash",
+	"gemini-3.1-flash-lite",
 	"gemma-4-31b-it",
-	"gemini-2.0-flash",
-	"gemini-1.5-pro",
-	"gemma-3-27b-it",
 ];
 
 export class GeminiProvider implements LLMProvider {
@@ -100,7 +100,25 @@ export class GeminiProvider implements LLMProvider {
 			candidates?: Array<{
 				content?: { parts?: Array<{ text?: string }> };
 			}>;
+			usageMetadata?: {
+				promptTokenCount?: number;
+				cachedContentTokenCount?: number;
+				candidatesTokenCount?: number;
+				thoughtsTokenCount?: number;
+			};
 		};
+		const u = json.usageMetadata;
+		const cached = u?.cachedContentTokenCount ?? 0;
+		options?.onUsage?.(
+			u?.promptTokenCount === undefined
+				? undefined
+				: {
+						input: u.promptTokenCount - cached,
+						cached,
+						cacheWrite: 0,
+						output: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0),
+					},
+		);
 		const text = (json.candidates?.[0]?.content?.parts ?? [])
 			.map((p) => p.text ?? "")
 			.join("")

@@ -35,8 +35,41 @@ const pdfWorkerTextPlugin = {
 			};
 		});
 		build.onLoad({ filter: /.*/, namespace: "pdf-worker-text" }, async (args) => ({
-			contents: await fs.readFile(args.pluginData?.absolute ?? args.path, "utf8"),
+			contents: await readWithoutDynamicCode(args.pluginData?.absolute ?? args.path),
 			loader: "text",
+		}));
+	},
+};
+
+/**
+ * pdf.js can compile PDF functions with `new Function()`. The plugin turns
+ * that off (isEvalSupported: false), so the code is unreachable: remove it, so
+ * the bundle contains no dynamic code execution at all. The build fails if a
+ * pdf.js update changes these snippets, rather than shipping them unnoticed.
+ */
+const DYNAMIC_CODE = [
+	['try{new Function("");return!0}catch{return!1}', "return!1"],
+	['if(e)return new Function("src","srcOffset","dest","destOffset",e)', ""],
+	[/try \{\s*new Function\(""\);\s*return true;\s*\} catch \{\s*return false;\s*\}/, "return false;"],
+];
+
+async function readWithoutDynamicCode(file) {
+	let code = await fs.readFile(file, "utf8");
+	for (const [snippet, replacement] of DYNAMIC_CODE) {
+		code = code.replace(snippet, replacement);
+	}
+	if (/\bnew Function\b|\beval\(/.test(code)) {
+		throw new Error(`Dynamic code left in ${file}: update DYNAMIC_CODE.`);
+	}
+	return code;
+}
+
+const stripPdfDynamicCodePlugin = {
+	name: "strip-pdf-dynamic-code",
+	setup(build) {
+		build.onLoad({ filter: /pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/ }, async (args) => ({
+			contents: await readWithoutDynamicCode(args.path),
+			loader: "js",
 		}));
 	},
 };
@@ -76,7 +109,7 @@ const context = await esbuild.context({
 	treeShaking: true,
 	outfile: "main.js",
 	loader: { ".mjs": "js" },
-	plugins: [pdfWorkerTextPlugin],
+	plugins: [pdfWorkerTextPlugin, stripPdfDynamicCodePlugin],
 });
 
 if (prod) {

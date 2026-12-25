@@ -6,19 +6,22 @@ import {
 	LLMProvider,
 	ProviderConfig,
 	SlideContent,
+	THINKING_TOKENS,
 	fetchWithRetry,
 	throwIfBad,
 } from "./types";
 import { buildTextPartForSlide } from "./prompt";
 
-export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514";
+export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-6";
 
 export const ANTHROPIC_DEFAULT_MODELS = [
-	"claude-sonnet-4-20250514",
-	"claude-opus-4-20250514",
-	"claude-3-5-sonnet-20241022",
-	"claude-3-5-haiku-20241022",
+	"claude-sonnet-5-6",
+	"claude-haiku-5-5",
+	"claude-opus-5-6",
+	"claude-fable-5-2",
 ];
+/** Models before Claude 4.7: no thinking unless asked, temperature allowed. */
+const OLDER_MODEL = /^claude-(\d|(opus|sonnet|haiku)-4(-[0-6])?(-\d{8})?$)/;
 const ANTHROPIC_VERSION = "2023-06-01";
 
 export class AnthropicProvider implements LLMProvider {
@@ -30,7 +33,7 @@ export class AnthropicProvider implements LLMProvider {
 	validateConfig(config: ProviderConfig): void {
 		if (!config.apiKey?.trim()) {
 			throw new Error(
-				"Anthropic API key is missing. Set it in Settings → Slide Autosummarize.",
+				"Anthropic API key is missing. Set it in Settings → Slide Autosummarize, where a link shows how to get one.",
 			);
 		}
 		if (!config.model.trim()) throw new Error("Anthropic model name is empty.");
@@ -63,16 +66,20 @@ export class AnthropicProvider implements LLMProvider {
 			}
 		}
 
+		const model = config.model.trim();
+		const thinks = !OLDER_MODEL.test(model);
 		const body: Record<string, unknown> = {
-			model: config.model.trim(),
-			max_tokens: options?.maxTokens ?? config.maxTokens ?? 4096,
+			model,
+			max_tokens:
+				(options?.maxTokens ?? config.maxTokens ?? 4096) + (thinks ? THINKING_TOKENS : 0),
 			system:
 				options?.systemPrompt ??
 				"You are a precise lecture-slide explainer writing Obsidian Markdown with valid LaTeX.",
 			messages: [{ role: "user", content }],
 		};
 		const temperature = options?.temperature ?? config.temperature;
-		if (temperature !== undefined) body.temperature = temperature;
+		// Newer models reject any temperature but their default.
+		if (temperature !== undefined && !thinks) body.temperature = temperature;
 
 		const res = await fetchWithRetry(
 			"https://api.anthropic.com/v1/messages",
@@ -96,13 +103,42 @@ export class AnthropicProvider implements LLMProvider {
 		await throwIfBad(res, "Anthropic");
 		const json = (await res.json()) as {
 			content?: Array<{ type?: string; text?: string }>;
+			stop_reason?: string;
+			usage?: {
+				input_tokens?: number;
+				cache_read_input_tokens?: number | null;
+				cache_creation_input_tokens?: number | null;
+				output_tokens?: number;
+			};
 		};
+		const u = json.usage;
+		options?.onUsage?.(
+			u?.input_tokens === undefined
+				? undefined
+				: {
+						input: u.input_tokens,
+						cached: u.cache_read_input_tokens ?? 0,
+						cacheWrite: u.cache_creation_input_tokens ?? 0,
+						output: u.output_tokens ?? 0,
+					},
+		);
+		if (json.stop_reason === "refusal") {
+			throw new Error(
+				"Claude declined these slides for safety reasons. Try another model or provider.",
+			);
+		}
 		const text = (json.content ?? [])
 			.filter((b) => b.type === "text")
 			.map((b) => b.text ?? "")
 			.join("")
 			.trim();
-		if (!text) throw new Error("Anthropic returned an empty response.");
+		if (!text) {
+			throw new Error(
+				json.stop_reason === "max_tokens"
+					? "Claude used up Max tokens before answering. Raise it in the settings."
+					: "Anthropic returned an empty response.",
+			);
+		}
 		return text;
 	}
 }

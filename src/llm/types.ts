@@ -8,6 +8,8 @@
  * implementing this interface + registering it in factory.ts.
  */
 
+import type { TokenUsage } from "./cost";
+
 /** One slide's worth of input for the LLM. */
 export interface SlideContent {
 	pageNumber: number;
@@ -31,6 +33,8 @@ export interface ChatOptions {
 	onProgress?: (fraction: number, label: string) => void;
 	/** Called before each automatic retry (transient 429/5xx or network error). */
 	onRetry?: (info: RetryInfo) => void;
+	/** Called once per answered request, with undefined if it reported no usage. */
+	onUsage?: (usage: TokenUsage | undefined) => void;
 }
 
 export interface ProviderConfig {
@@ -160,6 +164,12 @@ export async function requestWithTimeout(
 		window.clearTimeout(timer);
 	}
 }
+
+/**
+ * Models that think before answering count the thinking against the output
+ * limit, so they get this much on top of the user's limit for the answer.
+ */
+export const THINKING_TOKENS = 16_000;
 
 export async function throwIfBad(
 	res: HttpResponse,

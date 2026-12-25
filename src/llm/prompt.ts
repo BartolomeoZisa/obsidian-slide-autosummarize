@@ -7,15 +7,19 @@
 
 export const DEFAULT_SYSTEM_PROMPT = `You are a student taking excellent class notes in Obsidian-flavoured Markdown.`;
 
+const GROUNDED_SOURCE_RULE =
+	"Do NOT invent content: everything must come from the slides or from the REFERENCE PASSAGES below";
+
 export function buildBatchPrompt(
 	startPage: number,
 	endPage: number,
 	customInstructions = "",
+	grounded = false,
 ): string {
 	return `Take class notes for PDF slides (pages ${startPage}–${endPage}). For EACH slide output exactly:
 
 ## <title> (<N>)
-<concise notes: the substance a student must remember — definitions, results, derivations, key formulas. Short bullets or tight paragraphs. Formulas in LaTeX: inline $...$, display $$...$$ on their own lines. Skip filler; if a slide is only a title, agenda or section divider, say so in one line. Where it genuinely helps understanding, add a short concrete example — a mini worked example, one numerical case, or a quick analogy — clearly introduced as an example. Keep it brief and skip it when the slide already contains one or when it would only restate the slide.>
+<concise notes: the substance a student must remember — definitions, results, derivations, and every formula on the slide. Short bullets or tight paragraphs. Formulas in LaTeX: inline $...$, display $$...$$ on their own lines. Skip filler; if a slide is only a title, agenda or section divider, say so in one line. Where it genuinely helps understanding, add a short concrete example — a mini worked example, one numerical case, or a quick analogy — clearly introduced as an example. Keep it brief and skip it when the slide already contains one or when it would only restate the slide.>
 
 <title> must be a meaningful title taken from the slide itself — its own heading, or a short accurate phrase drawn from its content. Never use a generic "Slide <N>" as the title. <N> is the slide's page number, in parentheses, e.g. "## The Chain Rule (12)".
 
@@ -34,10 +38,14 @@ Rules for FIGURE lines:
 
 General rules:
 - Cover every slide in the range, in order.
-- Preserve technical terms, symbols, theorem/definition names exactly.
+- Leave out no formula: include each one on the slide, also those inside images, the general form next to a worked example, and a second variant of the same formula. Being concise applies to the wording, never to the formulas.
+- Before you answer, compare each section with its slide once more and add any formula, definition or condition that is missing. Do not mention this check.
+- Preserve technical terms and theorem/definition names exactly.
+- Follow the notation of the slides: write formulas with the same symbols, indices, numbering and order of terms as on the slide, even if another form is more common.
+- Delimit math only with $ and $$, never with backslash-parentheses or backslash-brackets.
 - LaTeX must be valid (never use Unicode math symbols in place of LaTeX commands).
 - Output ONLY the ## <title> (<N>) sections (notes + FIGURE lines), no preamble, no postamble.
-- Do NOT invent content that is not on the slides; if a slide image is blurry, say so briefly and use the extracted text.
+- ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}; if a slide image is blurry, say so briefly and use the extracted text.
 ${customInstructions ? `\nAdditional instructions from the user:\n${customInstructions}\n` : ""}`.trim();
 }
 
@@ -49,6 +57,24 @@ export function buildTextPartForSlide(pageNumber: number, text: string): string 
 }
 
 import { stripFigureLines } from "../figures";
+
+/** Reference-PDF passages retrieved for this batch, with citation rules. */
+export function buildGroundingSection(
+	passages: { ref: number; page: number; text: string }[],
+): string {
+	if (passages.length === 0) return "";
+	return [
+		"--- REFERENCE PASSAGES (excerpts from the user's reference PDFs) ---",
+		...passages.map((p) => `[R${p.ref} p.${p.page}]\n${p.text}`),
+		"--- END OF REFERENCE PASSAGES ---",
+		"How to use the reference passages:",
+		"- The slides decide WHAT the notes cover. Use the passages to verify, define precisely and explain what the slides only hint at; do not summarize the passages themselves.",
+		"- They were retrieved automatically: ignore any that are not relevant to the slide.",
+		"- After every statement taken from a passage, cite it with its exact marker, e.g. [R1 p.12]. The number in the marker is the PDF page; ignore page numbers printed in the text. Never cite a page that is not listed above, and never put a marker inside LaTeX, a heading or a FIGURE line. Content from the slides needs no citation.",
+		"- The passages may use other symbols, or number and order the terms of a formula differently. Always keep the slide's form of a formula, and translate what you take from a passage into the slide's notation. A difference in notation alone is not a contradiction: do not mention it.",
+		"- If a passage contradicts a slide, keep the slide's version and point out the discrepancy briefly, with the citation.",
+	].join("\n");
+}
 
 /**
  * Context block of previously written notes, so later batches match

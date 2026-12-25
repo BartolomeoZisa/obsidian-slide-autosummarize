@@ -1,3 +1,7 @@
 .slide-autosummarize-notice {
 	white-space: pre-wrap;
 }
+
+.slide-autosummarize-stop {
+	margin-top: 0.5em;
+}

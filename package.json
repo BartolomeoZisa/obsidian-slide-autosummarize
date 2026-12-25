@@ -7,7 +7,8 @@
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
 		"version": "node version-bump.mjs",
-		"lint": "eslint src"
+		"lint": "eslint src",
+		"bench": "node bench/run.mjs"
 	},
 	"type": "module",
 	"keywords": [
@@ -25,7 +26,7 @@
 		"@types/node": "^20.0.0",
 		"esbuild": "^0.28.2",
 		"eslint": "^9.39.5",
-		"eslint-plugin-obsidianmd": "^0.4.2",
+		"eslint-plugin-obsidianmd": "^0.6.0",
 		"obsidian": "latest",
 		"tslib": "^2.6.0",
 		"typescript": "^5.0.0",

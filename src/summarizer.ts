@@ -1,4 +1,5 @@
-import { TFile, Vault, normalizePath } from "obsidian";
+import { UsageTotal, type TokenUsage } from "./llm/cost";
+import { Notice, TFile, TFolder, Vault, normalizePath } from "obsidian";
 import {
 	bytesToBase64,
 	extractPdfSlides,
@@ -6,11 +7,14 @@ import {
 	TextBox,
 } from "./pdf";
 import { getProvider, ProviderId } from "./llm/factory";
+import { DEFAULT_ANTHROPIC_MODEL } from "./llm/anthropic";
 import { DEFAULT_GEMINI_MODEL } from "./llm/gemini";
+import { DEFAULT_OLLAMA_MODEL, DEFAULT_OPENAI_MODEL } from "./llm/openai-compatible";
 import { ProviderConfig, SlideContent } from "./llm/types";
 import {
 	DEFAULT_SYSTEM_PROMPT,
 	buildBatchPrompt,
+	buildGroundingSection,
 	buildPriorNotesSection,
 } from "./llm/prompt";
 import {
@@ -20,6 +24,18 @@ import {
 	fitCropAroundText,
 	parseFigureReferences,
 } from "./figures";
+import { BookCoverage } from "./coverage";
+import { Grounding, citationKey, linkCitations } from "./grounding";
+import { useDollarMath } from "./math";
+import {
+	clearProgress,
+	loadProgress,
+	saveProgress,
+	type FinishedBatch,
+	type ProgressStore,
+} from "./progress";
+import type { IndexStore } from "./retrieval/embedding";
+import type { SearchMethod } from "./retrieval/factory";
 
 export interface SummarizerSettings {
 	provider: ProviderId;
@@ -36,9 +52,15 @@ export interface SummarizerSettings {
 	customApiKey: string;
 	customModel: string;
 	// pipeline
+	/** Keep notes and figures in folders of each subject, not outputFolder/imageFolder. */
+	notesPerSubject: boolean;
+	summaryFolderName: string;
+	figureFolderName: string;
 	outputFolder: string;
 	imageFolder: string;
 	includeImages: boolean;
+	/** Rewrite math delimiters that Obsidian does not render. */
+	fixMath: boolean;
 	/** Embed the LLM-picked figure crops in the note (full slides never). */
 	embedImagesInNote: boolean;
 	/** Also save full slide renders to disk (not embedded, for reference). */
@@ -54,6 +76,18 @@ export interface SummarizerSettings {
 	autoSummarizeOnCreate: boolean;
 	/** Retries per batch on transient API errors (429/5xx, timeouts). 0 = fail immediately. */
 	maxRetries: number;
+	/** Back the notes with passages from reference PDFs. */
+	groundingEnabled: boolean;
+	/** Folder looked up near each deck for the books of its subject. */
+	groundingFolderName: string;
+	/** Reference PDFs or folders used for every deck, one vault path per line. */
+	groundingPaths: string;
+	/** Search methods, in any combination; keywords when all are off. */
+	groundingKeywords: boolean;
+	groundingContents: boolean;
+	groundingEmbeddings: boolean;
+	/** Max characters of reference passages sent with each batch. */
+	groundingBudgetChars: number;
 }
 
 export const DEFAULT_SETTINGS: SummarizerSettings = {
@@ -61,17 +95,21 @@ export const DEFAULT_SETTINGS: SummarizerSettings = {
 	geminiApiKey: "",
 	geminiModel: DEFAULT_GEMINI_MODEL,
 	openaiApiKey: "",
-	openaiModel: "gpt-4o-mini",
+	openaiModel: DEFAULT_OPENAI_MODEL,
 	anthropicApiKey: "",
-	anthropicModel: "claude-sonnet-4-20250514",
+	anthropicModel: DEFAULT_ANTHROPIC_MODEL,
 	ollamaBaseUrl: "http://localhost:11434/v1",
-	ollamaModel: "qwen2.5vl",
+	ollamaModel: DEFAULT_OLLAMA_MODEL,
 	customBaseUrl: "http://localhost:11434/v1",
 	customApiKey: "",
 	customModel: "",
+	notesPerSubject: true,
+	summaryFolderName: "Summary",
+	figureFolderName: "Attachments",
 	outputFolder: "Summaries",
 	imageFolder: "Attachments/slides",
 	includeImages: true,
+	fixMath: true,
 	embedImagesInNote: true,
 	saveFullPages: false,
 	pagesPerBatch: 3,
@@ -82,7 +120,23 @@ export const DEFAULT_SETTINGS: SummarizerSettings = {
 	customInstructions: "",
 	autoSummarizeOnCreate: false,
 	maxRetries: 5,
+	groundingEnabled: false,
+	groundingFolderName: "References",
+	groundingPaths: "",
+	groundingKeywords: true,
+	groundingContents: false,
+	groundingEmbeddings: false,
+	groundingBudgetChars: 12000,
 };
+
+function searchMethods(s: SummarizerSettings): SearchMethod[] {
+	const methods: SearchMethod[] = [];
+	if (s.groundingKeywords) methods.push("keyword");
+	// The order breaks ties between pages; this one was benchmarked.
+	if (s.groundingEmbeddings) methods.push("gemini-embedding");
+	if (s.groundingContents) methods.push("contents");
+	return methods;
+}
 
 export function providerConfigFor(
 	s: SummarizerSettings,
@@ -104,7 +158,7 @@ export function providerConfigFor(
 				providerId: "openai",
 				config: {
 					apiKey: s.openaiApiKey,
-					model: s.openaiModel || "gpt-4o-mini",
+					model: s.openaiModel || DEFAULT_OPENAI_MODEL,
 					baseUrl: "https://api.openai.com/v1",
 					temperature,
 					maxTokens: Math.min(s.maxTokens, 16384),
@@ -115,7 +169,7 @@ export function providerConfigFor(
 				providerId: "anthropic",
 				config: {
 					apiKey: s.anthropicApiKey,
-					model: s.anthropicModel || "claude-sonnet-4-20250514",
+					model: s.anthropicModel || DEFAULT_ANTHROPIC_MODEL,
 					temperature,
 					maxTokens: Math.min(s.maxTokens, 8192),
 				},
@@ -124,7 +178,7 @@ export function providerConfigFor(
 			return {
 				providerId: "ollama",
 				config: {
-					model: s.ollamaModel || "qwen2.5vl",
+					model: s.ollamaModel || DEFAULT_OLLAMA_MODEL,
 					baseUrl: s.ollamaBaseUrl || "http://localhost:11434/v1",
 					temperature,
 					maxTokens: s.maxTokens,
@@ -164,16 +218,72 @@ function sanitizeBase(name: string): string {
 	return name.replace(/[\\/:*?"<>|#^[\]]/g, "_").trim() || "slides";
 }
 
+/**
+ * Output folder mirroring the deck's own folder, so decks with the same name
+ * in different subjects do not overwrite each other.
+ */
+function mirroredFolder(root: string, deck: TFile): string {
+	const folders = deck.path.split("/").slice(0, -1).map(sanitizeBase);
+	return normalizePath([root, ...folders].join("/"));
+}
+
 export async function summarizePdfFile(
 	vault: Vault,
 	pdfFile: TFile,
 	settings: SummarizerSettings,
+	indexStore: IndexStore,
+	progressStore: ProgressStore,
+	/** Called at every step. Throwing here stops the run; nothing is written. */
 	onProgress?: (p: SummarizeProgress) => void,
+	signal?: AbortSignal,
 ): Promise<string> {
 	const { providerId, config } = providerConfigFor(settings);
 	config.maxRetries = settings.maxRetries;
 	const provider = getProvider(providerId);
 	provider.validateConfig(config);
+	const usage = new UsageTotal();
+	const requests: (TokenUsage | null)[] = [];
+	const onUsage = (u: TokenUsage | undefined) => {
+		usage.add(u);
+		requests.push(u ?? null);
+	};
+
+	// 0. Reference PDFs first, so a wrong path fails before any rendering
+	const grounding = settings.groundingEnabled
+		? await Grounding.load(vault, pdfFile, {
+				paths: settings.groundingPaths,
+				folderName: settings.groundingFolderName,
+				methods: searchMethods(settings),
+				geminiApiKey: settings.geminiApiKey,
+				maxRetries: settings.maxRetries,
+				store: indexStore,
+				askLlm: (systemPrompt, instructions, slides) =>
+					provider.summarizeSlides(slides, instructions, config, {
+						systemPrompt,
+						temperature: config.temperature,
+						maxTokens: config.maxTokens,
+						onUsage,
+					}),
+				onProgress: (label) =>
+					onProgress?.({ phase: "extract", done: 0, total: 1, label }),
+				onFailed: (name, reason) => {
+					// Stopping the run also interrupts the search.
+					signal?.throwIfAborted();
+					new Notice(
+						`${name} failed, so this deck continues without it. ${reason.slice(0, 200)}`,
+						12000,
+					);
+				},
+			})
+		: null;
+	if (settings.groundingEnabled && !grounding) {
+		new Notice(
+			`No reference PDFs found for ${pdfFile.basename}: summarizing without grounding.`,
+			8000,
+		);
+	}
+	const shownPages = new Set<string>();
+	const coverage = new BookCoverage();
 
 	// 1. Read + extract
 	onProgress?.({ phase: "extract", done: 0, total: 1, label: "Reading PDF…" });
@@ -188,7 +298,21 @@ export async function summarizePdfFile(
 
 	// 2. Optionally stash full page renders (reference only, never embedded)
 	const base = sanitizeBase(pdfFile.basename);
-	const imgDir = normalizePath(`${settings.imageFolder}/${base}`);
+	const flat = await hasFlatNote(vault, settings, pdfFile);
+	const folderFor = (root: string) =>
+		flat ? normalizePath(root) : mirroredFolder(root, pdfFile);
+	const perSubject = settings.notesPerSubject && !flat;
+	const outDir = perSubject
+		? subjectFolder(pdfFile, settings.summaryFolderName)
+		: folderFor(settings.outputFolder);
+	const outPath = await freeNotePath(vault, outDir, base, pdfFile);
+	// Named after the note, which is unique even if two decks share a name.
+	const noteName = outPath.split("/").pop()?.replace(/\.md$/, "") ?? base;
+	const imgDir = normalizePath(
+		perSubject
+			? `${subjectFolder(pdfFile, settings.figureFolderName)}/${noteName}`
+			: `${folderFor(settings.imageFolder)}/${base}`,
+	);
 	const renders = new Map<
 		number,
 		{
@@ -234,9 +358,47 @@ export async function summarizePdfFile(
 	// 4. Batch through the LLM, feeding prior notes back for consistency
 	const batches = chunk(slides, Math.max(1, settings.pagesPerBatch));
 	const parts: string[] = [];
+	const finished: FinishedBatch[] = [];
 	let priorNotes = "";
-	let n = 0;
-	for (const batch of batches) {
+	const finish = (done: FinishedBatch) => {
+		finished.push(done);
+		parts.push(done.notes);
+		priorNotes += (priorNotes ? "\n\n" : "") + done.notes;
+		coverage.add(done.coverage);
+		for (const p of done.coverage.pages) shownPages.add(citationKey(p.ref, p.page));
+	};
+	const fingerprint = await fingerprintOf([
+		pdfFile.stat.mtime,
+		pdfFile.stat.size,
+		providerId,
+		config.model,
+		config.baseUrl,
+		settings.pagesPerBatch,
+		settings.includeImages,
+		settings.renderScale,
+		settings.useDefaultTemperature,
+		settings.temperature,
+		settings.maxTokens,
+		settings.fixMath,
+		searchMethods(settings),
+		settings.groundingBudgetChars,
+		grounding?.files.map((f) => [f.path, f.version]),
+		DEFAULT_SYSTEM_PROMPT,
+		buildBatchPrompt(1, 1, settings.customInstructions, true),
+	]);
+	const earlier = await loadProgress(progressStore, pdfFile.path, fingerprint);
+	if (earlier && earlier.batches.length <= batches.length) {
+		earlier.batches.forEach(finish);
+		for (const u of earlier.usage) onUsage(u ?? undefined);
+		if (finished.length > 0) {
+			new Notice(
+				`${pdfFile.basename}: continuing an unfinished run, ${finished.length} of ${batches.length} batches were done.`,
+				8000,
+			);
+		}
+	}
+	let n = finished.length;
+	for (const batch of batches.slice(n)) {
 		n++;
 		const start = batch[0].pageNumber;
 		const end = batch[batch.length - 1].pageNumber;
@@ -246,13 +408,24 @@ export async function summarizePdfFile(
 			total: batches.length,
 			label: `Summarizing slides ${start}–${end} (batch ${n}/${batches.length})…`,
 		});
-		let prompt = buildBatchPrompt(start, end, settings.customInstructions);
+		const passages = grounding
+			? await grounding.passagesFor(batch, slides, settings.groundingBudgetChars)
+			: [];
+		let prompt = buildBatchPrompt(
+			start,
+			end,
+			settings.customInstructions,
+			passages.length > 0,
+		);
+		const groundingSection = buildGroundingSection(passages);
+		if (groundingSection) prompt += `\n\n${groundingSection}`;
 		const priorSection = buildPriorNotesSection(priorNotes);
 		if (priorSection) prompt += `\n\n${priorSection}`;
 		const md = await provider.summarizeSlides(batch, prompt, config, {
 			systemPrompt: DEFAULT_SYSTEM_PROMPT,
 			temperature: settings.useDefaultTemperature ? undefined : settings.temperature,
 			maxTokens: settings.maxTokens,
+			onUsage,
 			onRetry: (r) =>
 				onProgress?.({
 					phase: "summarize",
@@ -261,9 +434,19 @@ export async function summarizePdfFile(
 					label: `Batch ${n}/${batches.length} hit ${r.reason} — retry ${r.retry}/${r.maxRetries} in ${Math.max(1, Math.round(r.waitMs / 1000))}s…`,
 				}),
 		});
-		const trimmed = md.trim();
-		parts.push(trimmed);
-		priorNotes += (priorNotes ? "\n\n" : "") + trimmed;
+		const trimmed = settings.fixMath ? useDollarMath(md.trim()) : md.trim();
+		finish({
+			notes: trimmed,
+			coverage: {
+				slides: batch.map((s) => s.pageNumber),
+				pages: passages.map(({ ref, page }) => ({ ref, page })),
+				ruledOut: grounding?.rulesOut(batch) ?? false,
+			},
+		});
+		// A stopped run may have been restarted already: leave its progress alone.
+		if (!signal?.aborted) {
+			await saveProgress(progressStore, pdfFile.path, fingerprint, finished, requests);
+		}
 		onProgress?.({
 			phase: "summarize",
 			done: n,
@@ -276,7 +459,7 @@ export async function summarizePdfFile(
 	let body = parts.join("\n\n");
 	if (settings.includeImages && settings.embedImagesInNote && renders.size > 0) {
 		onProgress?.({
-			phase: "summarize",
+			phase: "write",
 			done: batches.length,
 			total: batches.length,
 			label: "Cropping figures…",
@@ -330,12 +513,20 @@ export async function summarizePdfFile(
 		for (const ref of parseFigureReferences(body)) drop.set(ref.lineIndex, "");
 		body = applyFigureEmbeds(body, drop);
 	}
+	if (grounding) body = linkCitations(body, grounding.files, shownPages);
 	// release render memory
 	renders.clear();
 	for (const p of pages) delete p.imageBytes;
 
 	// 6. Assemble note
 	const now = new Date().toISOString();
+	// Only the books the notes cite: a subject can have dozens.
+	const cited = (grounding?.files ?? []).filter((f) => body.includes(`[[${f.path}#page=`));
+	const cost = usage.describe(
+		providerId,
+		config.model,
+		grounding !== null && settings.groundingEmbeddings,
+	);
 	const note = [
 		"---",
 		`source-pdf: "[[${pdfFile.path}]]"`,
@@ -343,23 +534,27 @@ export async function summarizePdfFile(
 		`provider: ${providerId}`,
 		`model: ${config.model}`,
 		`slides: ${numPages}`,
+		...(cost?.properties ?? []),
+		...(cited.length > 0
+			? ["grounding-pdfs:", ...cited.map((f) => `  - "[[${f.path}]]"`)]
+			: []),
 		"---",
 		"",
 		`# ${base} — Slide Summary`,
 		"",
 		`> Auto-generated class notes from \`[[${pdfFile.path}]]\` (${numPages} slides) with ${provider.displayName} (\`${config.model}\`) on ${now.slice(0, 10)}.`,
 		">",
+		...(cost ? [`> ${cost.line}`, ">"] : []),
 		"> Equations are in LaTeX: inline `$…$`, display `$$…$$`. Figures were picked and cropped automatically.",
 		"",
 		body,
 		"",
+		...(grounding ? ["---", "", coverage.describe(grounding.files), ""] : []),
 	].join("\n");
 
 	// 7. Write note
 	onProgress?.({ phase: "write", done: 0, total: 1, label: "Writing note…" });
-	const outDir = normalizePath(settings.outputFolder);
 	await ensureFolder(vault, outDir);
-	const outPath = normalizePath(`${outDir}/${base}.md`);
 	// Use the vault API (not vault.adapter) so the file is indexed and can be
 	// opened immediately after creation.
 	const existingNote = vault.getAbstractFileByPath(outPath);
@@ -368,8 +563,76 @@ export async function summarizePdfFile(
 	} else {
 		await vault.create(outPath, note);
 	}
+	await clearProgress(progressStore, pdfFile.path);
 	onProgress?.({ phase: "write", done: 1, total: 1, label: "Done" });
 	return outPath;
+}
+
+/** Short stand-in for everything a run's notes depend on. */
+async function fingerprintOf(parts: unknown[]): Promise<string> {
+	const bytes = new TextEncoder().encode(JSON.stringify(parts));
+	const hash = await crypto.subtle.digest("SHA-256", bytes);
+	return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Folders that only hold the slides of a subject. */
+const SLIDE_FOLDER =
+	/^(pdfs?|slides?|slide decks?|lectures?|lecture slides|presentations?|handouts?|folien|vorlesung(en)?|lezioni|diapositive)$/i;
+
+/**
+ * A subject's folder for notes or figures: an existing one next to the PDF or next to its
+ * folder, else a new one. "NLP/Pdf/x.pdf" and "NLP/x.pdf" both give "NLP/Summary".
+ */
+function subjectFolder(deck: TFile, name: string): string {
+	const dir = deck.parent;
+	const up = dir?.parent;
+	const inside = (folder: TFolder | null | undefined) =>
+		folder?.children.find(
+			(c) => c instanceof TFolder && c.name.toLowerCase() === name.toLowerCase(),
+		)?.path;
+	const existing = inside(dir) ?? (up?.parent ? inside(up) : undefined);
+	if (existing) return existing;
+	const home = dir && up && SLIDE_FOLDER.test(dir.name) ? up : dir;
+	return normalizePath(`${home?.path ?? ""}/${name}`);
+}
+
+/** Path for the note, never that of the user's own note or of another deck's. */
+async function freeNotePath(
+	vault: Vault,
+	dir: string,
+	base: string,
+	deck: TFile,
+): Promise<string> {
+	for (let i = 0; ; i++) {
+		const suffix = i === 0 ? "" : i === 1 ? " (summary)" : ` (summary ${i})`;
+		const path = normalizePath(`${dir}/${base}${suffix}.md`);
+		const existing = vault.getAbstractFileByPath(path);
+		if (!existing) return path;
+		if (!(existing instanceof TFile)) continue;
+		const source = /^---\r?\n(?:(?!---).*\r?\n)*?source-pdf:(.*)/.exec(
+			await vault.read(existing),
+		)?.[1];
+		if (source === undefined) continue;
+		const pdf = /\[\[([^\]|]+)/.exec(source)?.[1] ?? "";
+		// A source that is gone was renamed or moved: the note is still ours.
+		if (pdf === deck.path || !vault.getAbstractFileByPath(pdf)) return path;
+	}
+}
+
+/**
+ * Up to 0.1.5 all notes were written straight into the output folder. A deck
+ * that already has its note there keeps it, instead of getting a second one.
+ */
+async function hasFlatNote(
+	vault: Vault,
+	settings: SummarizerSettings,
+	deck: TFile,
+): Promise<boolean> {
+	const note = vault.getAbstractFileByPath(
+		normalizePath(`${settings.outputFolder}/${sanitizeBase(deck.basename)}.md`),
+	);
+	if (!(note instanceof TFile)) return false;
+	return (await vault.read(note)).includes(`\nsource-pdf: "[[${deck.path}]]"\n`);
 }
 
 async function ensureFolder(vault: Vault, dir: string): Promise<void> {

@@ -86,12 +86,15 @@ function clamp(v: number, lo: number, hi: number): number {
 	return Math.min(hi, Math.max(lo, v));
 }
 
+const MAX_CAPTION_CHARS = 300;
+
 function sanitizeCaption(c: string): string {
-	return c
+	const clean = c
 		.replace(/[[\]|]/g, "")
 		.replace(/\s+/g, " ")
-		.trim()
-		.slice(0, 120);
+		.trim();
+	if (clean.length <= MAX_CAPTION_CHARS) return clean;
+	return `${clean.slice(0, MAX_CAPTION_CHARS).replace(/\s+\S*$/, "")}…`;
 }
 
 /** 0–1000 box → pixel box on a W×H render, with a small padding, clamped. */

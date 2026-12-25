@@ -17,6 +17,19 @@ export interface TextBox {
 	y2: number;
 }
 
+/** Entry of the PDF's built-in table of contents. */
+export interface PdfOutlineEntry {
+	title: string;
+	level: number;
+	page: number;
+}
+
+/** A line of text and its font size, for telling headings from body text. */
+export interface PdfLine {
+	text: string;
+	height: number;
+}
+
 export interface ExtractedPage {
 	pageNumber: number;
 	text: string;
@@ -27,6 +40,8 @@ export interface ExtractedPage {
 	imageHeight?: number;
 	/** Bounding box of every non-empty text run, in rendered-image pixels. */
 	textBoxes?: TextBox[];
+	/** Only with ExtractOptions.structure. */
+	lines?: PdfLine[];
 }
 
 export interface ExtractOptions {
@@ -34,6 +49,8 @@ export interface ExtractOptions {
 	renderScale?: number;
 	renderImages?: boolean;
 	maxPages?: number;
+	/** Also read the outline and the lines of each page. */
+	structure?: boolean;
 	onProgress?: (done: number, total: number) => void;
 }
 
@@ -60,7 +77,11 @@ async function loadPdfjs(): Promise<PdfjsModule> {
 export async function extractPdfSlides(
 	data: ArrayBuffer,
 	opts: ExtractOptions = {},
-): Promise<{ pages: ExtractedPage[]; numPages: number }> {
+): Promise<{
+	pages: ExtractedPage[];
+	numPages: number;
+	outline: PdfOutlineEntry[];
+}> {
 	const renderScale = opts.renderScale ?? 2.0;
 	const renderImages = opts.renderImages ?? true;
 	const pdfjs = await loadPdfjs();
@@ -85,6 +106,7 @@ export async function extractPdfSlides(
 		const page: PDFPageProxy = await pdf.getPage(n);
 		let text = "";
 		let textBoxes: TextBox[] = [];
+		let lines: PdfLine[] | undefined;
 		try {
 			const tc = await page.getTextContent();
 			text = tc.items
@@ -92,6 +114,7 @@ export async function extractPdfSlides(
 				.join(" ")
 				.replace(/\s+/g, " ")
 				.trim();
+			if (opts.structure) lines = collectLines(tc.items);
 			if (renderImages) {
 				textBoxes = collectTextBoxes(
 					tc.items,
@@ -122,6 +145,7 @@ export async function extractPdfSlides(
 			imageWidth: rendered?.width,
 			imageHeight: rendered?.height,
 			textBoxes,
+			lines,
 		});
 		try {
 			page.cleanup();
@@ -131,12 +155,85 @@ export async function extractPdfSlides(
 		opts.onProgress?.(n, totalRequested);
 	}
 
+	const outline = opts.structure ? await readOutline(pdf) : [];
 	try {
 		await pdf.destroy();
 	} catch {
 		/* ignore */
 	}
-	return { pages, numPages: pdf.numPages };
+	return { pages, numPages: pdf.numPages, outline };
+}
+
+type PageRef = Parameters<PDFDocumentProxy["getPageIndex"]>[0];
+type OutlineNode = Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>[number];
+
+async function readOutline(pdf: PDFDocumentProxy): Promise<PdfOutlineEntry[]> {
+	const entries: PdfOutlineEntry[] = [];
+	const visit = async (nodes: OutlineNode[], level: number): Promise<void> => {
+		for (const node of nodes) {
+			try {
+				const dest = (
+					typeof node.dest === "string"
+						? await pdf.getDestination(node.dest)
+						: node.dest
+				) as [PageRef, ...unknown[]] | null;
+				if (dest) {
+					const page = (await pdf.getPageIndex(dest[0])) + 1;
+					entries.push({ title: node.title.trim(), level, page });
+				}
+			} catch {
+				/* entry without a usable target */
+			}
+			await visit(node.items as OutlineNode[], level + 1);
+		}
+	};
+	try {
+		await visit((await pdf.getOutline()) ?? [], 0);
+	} catch (e) {
+		console.warn("slide-autosummarize: could not read the PDF outline", e);
+	}
+	return entries;
+}
+
+function collectLines(items: readonly unknown[]): PdfLine[] {
+	const lines: PdfLine[] = [];
+	let text = "";
+	let height = 0;
+	const end = () => {
+		const clean = text.replace(/\s+/g, " ").trim();
+		if (clean) lines.push({ text: clean, height: Math.round(height * 2) / 2 });
+		text = "";
+		height = 0;
+	};
+	for (const raw of items) {
+		const item = raw as { str?: string; height?: number; hasEOL?: boolean };
+		if (typeof item.str !== "string") continue;
+		text += item.str;
+		if (item.str.trim()) height = Math.max(height, item.height ?? 0);
+		if (item.hasEOL) end();
+	}
+	end();
+	return lines;
+}
+
+/** Render the given pages one at a time, so whole books fit in memory. */
+export async function renderPdfPages(
+	data: ArrayBuffer,
+	pageNumbers: number[],
+	scale: number,
+	onPage: (pageNumber: number, png: Uint8Array) => Promise<void>,
+): Promise<void> {
+	const pdf = await openDocument(await loadPdfjs(), data);
+	try {
+		for (const n of pageNumbers) {
+			const page = await pdf.getPage(n);
+			const { bytes } = await renderPageToPng(page, scale);
+			page.cleanup();
+			await onPage(n, bytes);
+		}
+	} finally {
+		await pdf.destroy();
+	}
 }
 
 /**

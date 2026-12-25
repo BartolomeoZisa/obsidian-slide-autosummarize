@@ -13,14 +13,18 @@ import {
 	LLMProvider,
 	ProviderConfig,
 	SlideContent,
+	THINKING_TOKENS,
 	fetchWithRetry,
 	throwIfBad,
 } from "./types";
 import { buildTextPartForSlide } from "./prompt";
 
-export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
-export const DEFAULT_OLLAMA_MODEL = "qwen2.5vl";
+export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+export const DEFAULT_OLLAMA_MODEL = "qwen3-vl:8b-instruct";
 export const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1";
+
+/** OpenAI models that reason before answering: GPT-5 and later, and o1, o3… */
+const REASONING_MODEL = /^(gpt-([5-9]|\d{2,})|o\d)/;
 
 function joinUrl(base: string, path: string): string {
 	return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
@@ -54,7 +58,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 	validateConfig(config: ProviderConfig): void {
 		if (this.apiKeyRequired && !config.apiKey?.trim()) {
 			throw new Error(
-				`${this.displayName} API key is missing. Set it in Settings → Slide Autosummarize.`,
+				`${this.displayName} API key is missing. Set it in Settings → Slide Autosummarize, where a link shows how to get one.`,
 			);
 		}
 		const base = (config.baseUrl || this.defaultBaseUrl).trim();
@@ -107,10 +111,18 @@ export class OpenAICompatibleProvider implements LLMProvider {
 				},
 				{ role: "user", content: userContent },
 			],
-			max_tokens: options?.maxTokens ?? config.maxTokens ?? 4096,
 		};
+		const maxTokens = options?.maxTokens ?? config.maxTokens ?? 4096;
 		const temperature = options?.temperature ?? config.temperature;
-		if (temperature !== undefined) body.temperature = temperature;
+		const reasons = this.id === "openai" && REASONING_MODEL.test(String(body.model));
+		if (this.id === "openai") {
+			body.max_completion_tokens = maxTokens + (reasons ? THINKING_TOKENS : 0);
+		} else {
+			// Other servers may only know the older name.
+			body.max_tokens = maxTokens;
+		}
+		// Reasoning models reject any temperature but their default.
+		if (temperature !== undefined && !reasons) body.temperature = temperature;
 
 		const res = await fetchWithRetry(
 			url,
@@ -124,10 +136,37 @@ export class OpenAICompatibleProvider implements LLMProvider {
 		);
 		await throwIfBad(res, this.displayName);
 		const json = (await res.json()) as {
-			choices?: Array<{ message?: { content?: string } }>;
+			choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+			usage?: {
+				prompt_tokens?: number;
+				completion_tokens?: number;
+				prompt_tokens_details?: {
+					cached_tokens?: number;
+					cache_write_tokens?: number;
+				} | null;
+			} | null;
 		};
+		const u = json.usage;
+		const cached = u?.prompt_tokens_details?.cached_tokens ?? 0;
+		const cacheWrite = u?.prompt_tokens_details?.cache_write_tokens ?? 0;
+		options?.onUsage?.(
+			u?.prompt_tokens === undefined
+				? undefined
+				: {
+						input: Math.max(0, u.prompt_tokens - cached - cacheWrite),
+						cached,
+						cacheWrite,
+						output: u.completion_tokens ?? 0,
+					},
+		);
 		const text = (json.choices?.[0]?.message?.content ?? "").trim();
-		if (!text) throw new Error(`${this.displayName} returned an empty response.`);
+		if (!text) {
+			throw new Error(
+				json.choices?.[0]?.finish_reason === "length"
+					? `${this.displayName} used up Max tokens before answering. Raise it in the settings.`
+					: `${this.displayName} returned an empty response.`,
+			);
+		}
 		return text;
 	}
 }
@@ -139,7 +178,7 @@ export function createOpenAIProvider(): OpenAICompatibleProvider {
 		displayName: "OpenAI",
 		defaultBaseUrl: "https://api.openai.com/v1",
 		defaultModel: DEFAULT_OPENAI_MODEL,
-		defaultModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
+		defaultModels: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
 		apiKeyRequired: true,
 	});
 }
@@ -150,7 +189,7 @@ export function createOllamaProvider(): OpenAICompatibleProvider {
 		displayName: "Ollama (local)",
 		defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL,
 		defaultModel: DEFAULT_OLLAMA_MODEL,
-		defaultModels: ["qwen2.5vl", "llava", "gemma3", "qwen3", "llama3.1"],
+		defaultModels: ["qwen3-vl:8b-instruct", "qwen3-vl:4b-instruct", "gemma4", "qwen3.5", "molmo3", "qwen2.5vl"],
 		apiKeyRequired: false,
 	});
 }
