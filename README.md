@@ -63,13 +63,28 @@ Works with vLLM, LM Studio, llama.cpp server, OpenRouter, Mistral, Together, …
 
 ---
 
+## Folders
+
+```
+NLP/
+  Pdf/           your slides (optional: they can also be directly in NLP/)
+  References/    your books (optional, you create it)
+  Summary/       notes (created for you)
+  Attachments/   figures (created for you)
+```
+
+The slide folder can also be called `Slides`, `Lectures` and similar. To use the books, turn on
+**[Use reference books](#reference-books)** in the settings. You can rename the other folders there.
+
+---
+
 ## Use it
 
 1. Put a PDF in your vault.
 2. Open it, then either:
    - press `Ctrl/Cmd+P` → **Slide Autosummarize: Summarize active PDF**, or
-   - right-click the PDF in the file explorer → **Summarize PDF slides** (or **Summarize with options…** to choose books, searches and extra
-     instructions for this PDF), or
+   - right-click the PDF in the file explorer → **Summarize PDF slides** (or **Summarize with options…** to choose AI
+     explanations, figures, books and extra instructions for this PDF), or
    - click the ✨ icon in the left ribbon, which opens a menu with the same options.
 3. Watch the progress notice. When it finishes, the note opens automatically.
    Keep Obsidian open until then: the note is written at the end. If a run fails, is stopped or Obsidian
@@ -102,11 +117,11 @@ tokens-out: 7000
 >
 > **Cost:** about $0.033 (50,000 tokens in, 7,000 out). Free if your key is on Gemini's free tier.
 
-## Slide 1
+## What Is Attention? (1)
 
-Notes for slide 1 …
+Notes for page 1 …
 
-## Slide 2
+## The Policy Gradient (2)
 
 Notes, with math: the loss is $L(\theta) = -\sum_i \log p_\theta(y_i \mid x_i)$
 
@@ -121,6 +136,9 @@ $$
 - **The cost is at the top**, worked out from the tokens the provider reports and its list
   prices on 2026-12-25. Your bill can differ slightly. Models without a known price, such as
   local ones, only show the tokens.
+- **AI explanations**: if a slide asks a question without answering it, or leaves something unclear, the
+  model explains it in a box marked **AI**. It uses its own knowledge there, so check anything important.
+  You can turn this off in the settings.
 - **With reference books**, a line at the end tells which slides got book pages and from where, so you
   can see why a slide has no citations.
 - Notes are written like class notes, not slide descriptions, and add a short
@@ -141,9 +159,9 @@ $$
 
 ---
 
-## Grounding in reference PDFs
+## Reference books
 
-Slides are often terse. Turn on **Ground notes in reference PDFs** and give each subject a
+Slides are often terse. Turn on **Use reference books** and give each subject a
 `References` folder with its textbook, lecture script or papers:
 
 ```
@@ -159,8 +177,8 @@ Machine Learning/
 
 Each deck uses the closest `References` folder: next to the PDF, or else in the nearest
 parent folder that has one. Books of other subjects are never searched. Books that should
-back every deck (e.g. a maths handbook) go in **Reference PDFs for all subjects**. A deck
-with no references at all is summarized without grounding.
+back every deck (e.g. a maths handbook) go in **Books for all subjects**. A deck
+with no books at all is summarized from the slides alone.
 
 For each batch of slides, the plugin searches the references and sends only the
 best-matching passages to the LLM, which uses them to define and explain what the slides
@@ -205,27 +223,28 @@ others, or with keywords if none is left.
 |---|---|
 | **LLM provider** | Gemini / OpenAI / Anthropic / Ollama / Custom. |
 | **Model** | Curated dropdown per provider, plus **Custom…** for any model id. |
+| **AI explanations** | On by default. Answers questions the slides leave open and explains unclear steps, in boxes marked **AI**. |
+| **Embed relevant figures in the note** | Crop LLM-picked figures and embed them. Off = text-only note. |
+| **Extra instructions** | Appended to every prompt, e.g. *“Write in Italian, undergraduate level, focus on derivations.”* |
+| **Auto-summarize new PDFs** | Summarize every PDF added to the vault automatically. |
+| **Use reference books** | Back the notes with passages from your own PDFs and cite the pages. Off by default. See [Reference books](#reference-books). |
+| **Book folder name** | Folder holding the books of a subject (default `References`). |
+| **Books for all subjects** | Optional extra books for every deck: vault paths of PDFs or folders, one per line. |
+| **Search by keywords / table of contents / embeddings** | Any combination; keywords only by default. |
+| **Reference text per LLM call** | Max characters of reference passages per batch (default 12000). Lower it for small local models. |
 | **Keep notes with each subject** | On by default. A PDF in a folder named like `Pdf`, `Slides` or `Lectures` gets its note in a folder beside that one, any other PDF in a folder next to it. An existing summary folder in either place is used. If a note of yours already has that name, the summary is saved as `<pdf-name> (summary).md`. |
 | **Summary folder name** | Default `Summary`. |
 | **Figure folder name** | Default `Attachments`, with one folder per note inside. |
-| **Output folder** | With the setting above off: where the Markdown notes go (default `Summaries`), in the same subfolders as the PDFs. Notes made by version 0.1.5 or earlier stay where they are and are updated there. |
+| **Output folder** | With *Keep notes with each subject* off: where the Markdown notes go (default `Summaries`), in the same subfolders as the PDFs. Notes made by version 0.1.5 or earlier stay where they are and are updated there. |
 | **Image folder** | With *Keep notes with each subject* off: where cropped figures (and optional full renders) are saved. |
 | **Send slide images to the LLM** | Multimodal input. Required for figure detection. Turn off for text-only models / to save tokens. |
-| **Embed relevant figures in the note** | Crop LLM-picked figures and embed them. Off = text-only note. |
-| **Fix math for Obsidian** | On by default. Turns formulas between backslash brackets, which Obsidian shows as plain text, into `$…$` and `$$…$$`. |
-| **Keep full slide renders** | Also save every rendered slide PNG (not embedded). Off by default. |
 | **Slides per LLM call** | Batch size (default 3). Lower it if the model truncates output. |
 | **Render scale** | Resolution of rendered slides (default 2.0). Higher = sharper crops, more tokens. |
-| **Temperature** | On = omit the parameter and use the provider's own default. |
 | **Max tokens** | Response cap per batch. |
+| **Temperature** | On = omit the parameter and use the provider's own default. |
 | **Auto-retry on overload** | Retries per batch on 429/5xx/timeouts, exponential backoff honoring `Retry-After` (default 5, 0 = fail fast). |
-| **Extra instructions** | Appended to every prompt, e.g. *“Write in Italian, undergraduate level, focus on derivations.”* |
-| **Ground notes in reference PDFs** | Back the notes with passages from your own PDFs and cite the pages. Off by default. See [Grounding](#grounding-in-reference-pdfs). |
-| **Reference folder name** | Folder holding the books of a subject (default `References`). |
-| **Reference PDFs for all subjects** | Optional extra books for every deck: vault paths of PDFs or folders, one per line. |
-| **Search by keywords / table of contents / embeddings** | Any combination; keywords only by default. |
-| **Reference text per LLM call** | Max characters of reference passages per batch (default 12000). Lower it for small local models. |
-| **Auto-summarize new PDFs** | Summarize every PDF added to the vault automatically. |
+| **Fix math for Obsidian** | On by default. Turns formulas between backslash brackets, which Obsidian shows as plain text, into `$…$` and `$$…$$`. |
+| **Keep full slide renders** | Also save every rendered slide PNG (not embedded). Off by default. |
 
 ---
 
@@ -282,7 +301,7 @@ vision model.
 
 ## Privacy
 
-The PDF is processed locally. Slide text, rendered page images and, with grounding on,
+The PDF is processed locally. Slide text, rendered page images and, with reference books on,
 matching passages (and, with table-of-contents search, section titles) from your reference PDFs are sent **only** to the provider you configure
 (or to your own Ollama server). With embeddings on, images of your slides and of every
 reference page also go to Google, whichever provider you use. API keys are stored in the plugin's `data.json` inside your

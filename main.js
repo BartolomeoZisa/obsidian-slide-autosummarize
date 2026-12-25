@@ -26482,7 +26482,22 @@ function stripFigureLines(markdown) {
 // src/llm/prompt.ts
 var DEFAULT_SYSTEM_PROMPT = `You are a student taking excellent class notes in Obsidian-flavoured Markdown.`;
 var GROUNDED_SOURCE_RULE = "Do NOT invent content: everything must come from the slides or from the REFERENCE PASSAGES below";
-function buildBatchPrompt(startPage, endPage, customInstructions = "", grounded = false) {
+var AI_EXPLANATION_RULES = `
+AI EXPLANATIONS (your own knowledge, always marked as such):
+When a slide asks a question without answering it, or leaves a gap that would stop a student from following it (an unexplained claim, a skipped step, an undefined symbol or term), explain it yourself in this callout, with a blank line before it:
+
+> [!info] AI: <the question or the unclear point, in a few words>
+> <the direct answer and the reason, in 1\u20133 sentences>
+
+Rules for AI explanations:
+- Always answer a question that the slide leaves open. Never just report it, as in "the slide asks why\u2026".
+- If a slide in this range answers it, use that answer in the normal notes instead, without a callout.
+- Otherwise use a callout only for a real gap. Most slides need none; at most 2 per slide.
+- Everything you add from your own knowledge goes inside the callout, never in the normal notes. Do not repeat the slide in it.
+- If the answer depends on something you cannot see, or you are not sure, say so in the callout.
+- Start every line of the callout with ">". Inside it use only inline math $...$, and put FIGURE lines outside it.
+`;
+function buildBatchPrompt(startPage, endPage, customInstructions = "", grounded = false, aiExplanations = false) {
   return `Take class notes for PDF slides (pages ${startPage}\u2013${endPage}). For EACH slide output exactly:
 
 ## <title> (<N>)
@@ -26502,7 +26517,7 @@ Rules for FIGURE lines:
 - Only real content figures. NEVER box plain text, bullet lists, titles, logos, page numbers or decorative backgrounds.
 - Most text-only slides have NO figures \u2014 then output no FIGURE line at all.
 - At most 5 FIGURE lines per slide.
-
+${aiExplanations ? AI_EXPLANATION_RULES : ""}
 General rules:
 - Cover every slide in the range, in order.
 - Leave out no formula: include each one on the slide, also those inside images, the general form next to a worked example, and a second variant of the same formula. Being concise applies to the wording, never to the formulas.
@@ -26512,7 +26527,7 @@ General rules:
 - Delimit math only with $ and $$, never with backslash-parentheses or backslash-brackets.
 - LaTeX must be valid (never use Unicode math symbols in place of LaTeX commands).
 - Output ONLY the ## <title> (<N>) sections (notes + FIGURE lines), no preamble, no postamble.
-- ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}; if a slide image is blurry, say so briefly and use the extracted text.
+- ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}${aiExplanations ? " (only the AI callouts may go beyond that)" : ""}; if a slide image is blurry, say so briefly and use the extracted text.
 ${customInstructions ? `
 Additional instructions from the user:
 ${customInstructions}
@@ -27565,7 +27580,7 @@ function resolveReferences(vault, raw, folderName, deck) {
   for (const p of parseGroundingPaths(raw)) {
     const pdfs = pdfsUnder(vault.getAbstractFileByPath(p));
     if (pdfs.length === 0) {
-      throw new Error(`Grounding: no PDF found at "${p}" in the vault.`);
+      throw new Error(`Reference books: no PDF found at "${p}" in the vault. Check \u201CBooks for all subjects\u201D in the settings.`);
     }
     for (const f of pdfs) found.set(f.path, f);
   }
@@ -27631,7 +27646,7 @@ var Grounding = class _Grounding {
     }
     if (refs.length === 0) {
       throw new Error(
-        "Grounding: the reference PDFs contain no extractable text (scanned?). Run OCR on them first, or turn grounding off."
+        "The reference books contain no readable text (scanned?). Run OCR on them first, or turn off \u201CUse reference books\u201D."
       );
     }
     return new _Grounding(refs, await createSearch(opts.methods, refs, opts));
@@ -27774,6 +27789,8 @@ var DEFAULT_SETTINGS = {
   imageFolder: "Attachments/slides",
   includeImages: true,
   fixMath: true,
+  aiExplanations: true,
+  booksHintShown: false,
   embedImagesInNote: true,
   saveFullPages: false,
   pagesPerBatch: 3,
@@ -27907,8 +27924,8 @@ async function summarizePdfFile(vault, pdfFile, settings, indexStore, progressSt
   }) : null;
   if (settings.groundingEnabled && !grounding) {
     new import_obsidian3.Notice(
-      `No reference PDFs found for ${pdfFile.basename}: summarizing without grounding.`,
-      8e3
+      `No books found for ${pdfFile.basename}, so the notes use only the slides. To use books, put their PDFs in \u201C${subjectFolder(pdfFile, settings.groundingFolderName)}\u201D.`,
+      1e4
     );
   }
   const shownPages = /* @__PURE__ */ new Set();
@@ -27987,7 +28004,7 @@ async function summarizePdfFile(vault, pdfFile, settings, indexStore, progressSt
     settings.groundingBudgetChars,
     grounding == null ? void 0 : grounding.files.map((f) => [f.path, f.version]),
     DEFAULT_SYSTEM_PROMPT,
-    buildBatchPrompt(1, 1, settings.customInstructions, true)
+    buildBatchPrompt(1, 1, settings.customInstructions, true, settings.aiExplanations)
   ]);
   const earlier = await loadProgress(progressStore, pdfFile.path, fingerprint);
   if (earlier && earlier.batches.length <= batches.length) {
@@ -28016,7 +28033,8 @@ async function summarizePdfFile(vault, pdfFile, settings, indexStore, progressSt
       start,
       end,
       settings.customInstructions,
-      passages.length > 0
+      passages.length > 0,
+      settings.aiExplanations
     );
     const groundingSection = buildGroundingSection(passages);
     if (groundingSection) prompt += `
@@ -28230,6 +28248,8 @@ var SummarizeOptionsModal = class extends import_obsidian4.Modal {
     this.settings = settings;
     this.onSubmit = onSubmit;
     this.options = {
+      aiExplanations: settings.aiExplanations,
+      embedImagesInNote: settings.embedImagesInNote,
       groundingEnabled: settings.groundingEnabled,
       groundingKeywords: settings.groundingKeywords,
       groundingContents: settings.groundingContents,
@@ -28247,6 +28267,18 @@ var SummarizeOptionsModal = class extends import_obsidian4.Modal {
   draw() {
     const { contentEl, options } = this;
     contentEl.empty();
+    new import_obsidian4.Setting(contentEl).setName("AI explanations").setDesc("Answers open questions and fills gaps, in boxes marked \u201CAI\u201D. Can be wrong.").addToggle(
+      (t) => t.setValue(options.aiExplanations).onChange((v) => {
+        options.aiExplanations = v;
+      })
+    );
+    if (this.settings.includeImages) {
+      new import_obsidian4.Setting(contentEl).setName("Figures").setDesc("Crops the relevant figures from the slides into the note.").addToggle(
+        (t) => t.setValue(options.embedImagesInNote).onChange((v) => {
+          options.embedImagesInNote = v;
+        })
+      );
+    }
     new import_obsidian4.Setting(contentEl).setName("Use reference books").setDesc(this.describeBooks()).addToggle(
       (t) => t.setValue(options.groundingEnabled).onChange((v) => {
         options.groundingEnabled = v;
@@ -28607,86 +28639,17 @@ var SlideAutosummarizeSettingTab = class extends import_obsidian6.PluginSettingT
     return [
       ...this.providerGroups(),
       {
-        heading: "Pipeline",
+        heading: "Notes",
         items: [
           {
-            name: "Keep notes with each subject",
-            desc: "Notes and figures go into folders beside the subject's slides. Turn off to collect them all in one place.",
-            control: { type: "toggle", key: "notesPerSubject" }
-          },
-          {
-            name: "Summary folder name",
-            desc: "For example, slides in NLP/Pdf get their notes in NLP/Summary. Created when needed.",
-            visible: () => s().notesPerSubject,
-            control: { type: "text", key: "summaryFolderName" }
-          },
-          {
-            name: "Figure folder name",
-            desc: "For example, figures of slides in NLP/Pdf go into NLP/Attachments, in one folder per note.",
-            visible: () => s().notesPerSubject,
-            control: { type: "text", key: "figureFolderName" }
-          },
-          {
-            name: "Output folder",
-            desc: "Markdown notes are written here, one per PDF, in the same subfolders as the PDFs.",
-            visible: () => !s().notesPerSubject,
-            control: { type: "text", key: "outputFolder" }
-          },
-          {
-            name: "Image folder",
-            visible: () => !s().notesPerSubject,
-            desc: "Cropped figures live here, in the same subfolders as the PDFs, and get embedded in the note.",
-            control: { type: "text", key: "imageFolder" }
-          },
-          {
-            name: "Send slide images to the LLM",
-            desc: "Multimodal input. Required for figure detection (bounding boxes). Disable for text-only models or to save tokens.",
-            control: { type: "toggle", key: "includeImages" }
+            name: "AI explanations",
+            desc: "When a slide asks a question without answering it, or leaves something unclear, the model explains it in a box marked \u201CAI\u201D. These come from the model's own knowledge, so they can be wrong.",
+            control: { type: "toggle", key: "aiExplanations" }
           },
           {
             name: "Embed relevant figures in the note",
             desc: "Crops the LLM-picked figures (diagrams, charts, photos) via bounding boxes and embeds only those \u2014 never full slides.",
             control: { type: "toggle", key: "embedImagesInNote" }
-          },
-          {
-            name: "Fix math for Obsidian",
-            desc: "Some models write formulas between backslash brackets, which Obsidian shows as plain text. This turns them into $\u2026$ and $$\u2026$$. Turn it off if normal text in brackets ends up as math.",
-            control: { type: "toggle", key: "fixMath" }
-          },
-          {
-            name: "Keep full slide renders",
-            desc: "Also save every rendered slide PNG to disk for reference (not embedded in the note).",
-            control: { type: "toggle", key: "saveFullPages" }
-          },
-          {
-            name: "Slides per LLM call",
-            desc: "Batch size. 2\u20134 keeps context tight; larger saves calls but risks truncation.",
-            control: { type: "slider", key: "pagesPerBatch", min: 1, max: 10, step: 1 }
-          },
-          {
-            name: "Render scale",
-            desc: "Higher = sharper images for the LLM, more tokens. 2.0 \u2248 good default.",
-            control: { type: "slider", key: "renderScale", min: 1, max: 4, step: 0.5 }
-          },
-          {
-            name: "Temperature",
-            desc: "On = omit temperature from API calls (each provider uses its own default). Off = send the slider value. Newer OpenAI and Claude models only accept their default, so it is not sent to them.",
-            control: { type: "toggle", key: "useDefaultTemperature" }
-          },
-          {
-            name: "Custom temperature",
-            visible: () => !s().useDefaultTemperature,
-            control: { type: "slider", key: "temperature", min: 0, max: 2, step: 0.1 }
-          },
-          {
-            name: "Auto-retry on overload",
-            desc: "Retries each batch on transient errors (429, 5xx, timeouts) with exponential backoff, respecting any delay the server asks for. 0 = fail immediately.",
-            control: { type: "slider", key: "maxRetries", min: 0, max: 10, step: 1 }
-          },
-          {
-            name: "Max tokens",
-            desc: "Cap on the answer of each LLM call. OpenAI and Claude models that think first get extra room for that.",
-            control: { type: "number", key: "maxTokens", min: 1, step: 1 }
           },
           {
             name: "Extra instructions",
@@ -28705,21 +28668,21 @@ var SlideAutosummarizeSettingTab = class extends import_obsidian6.PluginSettingT
         ]
       },
       {
-        heading: "Grounding",
+        heading: "Reference books",
         items: [
           {
-            name: "Ground notes in reference PDFs",
-            desc: "Look up each batch of slides in your own PDFs (textbook, lecture script, papers), use the matching passages to back the notes, and cite the pages.",
+            name: "Use reference books",
+            desc: "Look up the slides in your own PDFs (textbook, lecture script, papers), and cite the pages used. Put each subject's books in a References folder beside its slides, for example NLP/References.",
             control: { type: "toggle", key: "groundingEnabled" }
           },
           {
-            name: "Reference folder name",
+            name: "Book folder name",
             desc: "Put each subject's books in a folder with this name, next to its slides or in a parent folder. Only the closest one is used.",
             visible: () => s().groundingEnabled,
             control: { type: "text", key: "groundingFolderName" }
           },
           {
-            name: "Reference PDFs for all subjects",
+            name: "Books for all subjects",
             desc: "Optional. Extra books used for every deck: vault paths, one per line. A folder includes every PDF inside it.",
             visible: () => s().groundingEnabled,
             control: {
@@ -28757,6 +28720,90 @@ var SlideAutosummarizeSettingTab = class extends import_obsidian6.PluginSettingT
               max: 4e4,
               step: 2e3
             }
+          }
+        ]
+      },
+      {
+        heading: "Folders",
+        items: [
+          {
+            name: "Keep notes with each subject",
+            desc: "Notes and figures go into folders beside the subject's slides. Turn off to collect them all in one place.",
+            control: { type: "toggle", key: "notesPerSubject" }
+          },
+          {
+            name: "Summary folder name",
+            desc: "For example, slides in NLP/Pdf get their notes in NLP/Summary. Created when needed.",
+            visible: () => s().notesPerSubject,
+            control: { type: "text", key: "summaryFolderName" }
+          },
+          {
+            name: "Figure folder name",
+            desc: "For example, figures of slides in NLP/Pdf go into NLP/Attachments, in one folder per note.",
+            visible: () => s().notesPerSubject,
+            control: { type: "text", key: "figureFolderName" }
+          },
+          {
+            name: "Output folder",
+            desc: "Markdown notes are written here, one per PDF, in the same subfolders as the PDFs.",
+            visible: () => !s().notesPerSubject,
+            control: { type: "text", key: "outputFolder" }
+          },
+          {
+            name: "Image folder",
+            visible: () => !s().notesPerSubject,
+            desc: "Cropped figures live here, in the same subfolders as the PDFs, and get embedded in the note.",
+            control: { type: "text", key: "imageFolder" }
+          }
+        ]
+      },
+      {
+        heading: "Advanced",
+        items: [
+          {
+            name: "Send slide images to the LLM",
+            desc: "Multimodal input. Required for figure detection (bounding boxes). Disable for text-only models or to save tokens.",
+            control: { type: "toggle", key: "includeImages" }
+          },
+          {
+            name: "Slides per LLM call",
+            desc: "Batch size. 2\u20134 keeps context tight; larger saves calls but risks truncation.",
+            control: { type: "slider", key: "pagesPerBatch", min: 1, max: 10, step: 1 }
+          },
+          {
+            name: "Render scale",
+            desc: "Higher = sharper images for the LLM, more tokens. 2.0 \u2248 good default.",
+            control: { type: "slider", key: "renderScale", min: 1, max: 4, step: 0.5 }
+          },
+          {
+            name: "Max tokens",
+            desc: "Cap on the answer of each LLM call. OpenAI and Claude models that think first get extra room for that.",
+            control: { type: "number", key: "maxTokens", min: 1, step: 1 }
+          },
+          {
+            name: "Temperature",
+            desc: "On = omit temperature from API calls (each provider uses its own default). Off = send the slider value. Newer OpenAI and Claude models only accept their default, so it is not sent to them.",
+            control: { type: "toggle", key: "useDefaultTemperature" }
+          },
+          {
+            name: "Custom temperature",
+            visible: () => !s().useDefaultTemperature,
+            control: { type: "slider", key: "temperature", min: 0, max: 2, step: 0.1 }
+          },
+          {
+            name: "Auto-retry on overload",
+            desc: "Retries each batch on transient errors (429, 5xx, timeouts) with exponential backoff, respecting any delay the server asks for. 0 = fail immediately.",
+            control: { type: "slider", key: "maxRetries", min: 0, max: 10, step: 1 }
+          },
+          {
+            name: "Fix math for Obsidian",
+            desc: "Some models write formulas between backslash brackets, which Obsidian shows as plain text. This turns them into $\u2026$ and $$\u2026$$. Turn it off if normal text in brackets ends up as math.",
+            control: { type: "toggle", key: "fixMath" }
+          },
+          {
+            name: "Keep full slide renders",
+            desc: "Also save every rendered slide PNG to disk for reference (not embedded in the note).",
+            control: { type: "toggle", key: "saveFullPages" }
           }
         ]
       }
@@ -28965,12 +29012,25 @@ var SlideAutosummarizePlugin = class extends import_obsidian7.Plugin {
       })();
     }).open();
   }
+  /** Says once that a subject has books while the setting for them is off. */
+  async hintUnusedBooks(file) {
+    const { settings } = this;
+    if (settings.groundingEnabled || settings.booksHintShown) return;
+    if (subjectReferences(file, settings.groundingFolderName).length === 0) return;
+    settings.booksHintShown = true;
+    new import_obsidian7.Notice(
+      `This subject has a \u201C${settings.groundingFolderName}\u201D folder, but its books are not used. To use them, turn on \u201CUse reference books\u201D in the settings of Slide Autosummarize.`,
+      12e3
+    );
+    await this.saveSettings();
+  }
   /** Guarded entry: one run per file at a time, errors surfaced via Notice. */
   async runForFile(file, settings = this.settings) {
     if (this.running.has(file.path)) {
       new import_obsidian7.Notice(`Already summarizing ${file.basename}\u2026`);
       return;
     }
+    if (settings === this.settings) await this.hintUnusedBooks(file);
     const controller = new AbortController();
     const { signal } = controller;
     let writing = false;

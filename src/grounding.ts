@@ -67,7 +67,7 @@ function pdfsUnder(entry: TAbstractFile | null): TFile[] {
  * The subject's own books: the closest reference folder, looking next to the
  * deck first and then in each parent folder.
  */
-function subjectReferences(deck: TFile, folderName: string): TFile[] {
+export function subjectReferences(deck: TFile, folderName: string): TFile[] {
 	for (let dir = deck.parent; dir; dir = dir.parent) {
 		const folder = dir.children.find(
 			(c) => c instanceof TFolder && sameName(c.name, folderName),
@@ -89,7 +89,7 @@ export function resolveReferences(
 	for (const p of parseGroundingPaths(raw)) {
 		const pdfs = pdfsUnder(vault.getAbstractFileByPath(p));
 		if (pdfs.length === 0) {
-			throw new Error(`Grounding: no PDF found at "${p}" in the vault.`);
+			throw new Error(`Reference books: no PDF found at "${p}" in the vault. Check “Books for all subjects” in the settings.`);
 		}
 		for (const f of pdfs) found.set(f.path, f);
 	}
@@ -166,7 +166,7 @@ export class Grounding {
 		}
 		if (refs.length === 0) {
 			throw new Error(
-				"Grounding: the reference PDFs contain no extractable text (scanned?). Run OCR on them first, or turn grounding off.",
+				"The reference books contain no readable text (scanned?). Run OCR on them first, or turn off “Use reference books”.",
 			);
 		}
 		return new Grounding(refs, await createSearch(opts.methods, refs, opts));

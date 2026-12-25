@@ -3,6 +3,8 @@ import { resolveReferences } from "./grounding";
 import type { SummarizerSettings } from "./summarizer";
 
 type OptionKey =
+	| "aiExplanations"
+	| "embedImagesInNote"
 	| "groundingEnabled"
 	| "groundingKeywords"
 	| "groundingContents"
@@ -23,6 +25,8 @@ export class SummarizeOptionsModal extends Modal {
 	) {
 		super(app);
 		this.options = {
+			aiExplanations: settings.aiExplanations,
+			embedImagesInNote: settings.embedImagesInNote,
 			groundingEnabled: settings.groundingEnabled,
 			groundingKeywords: settings.groundingKeywords,
 			groundingContents: settings.groundingContents,
@@ -43,6 +47,25 @@ export class SummarizeOptionsModal extends Modal {
 	private draw(): void {
 		const { contentEl, options } = this;
 		contentEl.empty();
+		new Setting(contentEl)
+			.setName("AI explanations")
+			.setDesc("Answers open questions and fills gaps, in boxes marked “AI”. Can be wrong.")
+			.addToggle((t) =>
+				t.setValue(options.aiExplanations).onChange((v) => {
+					options.aiExplanations = v;
+				}),
+			);
+		// Figures are found in the slide images, so they need them.
+		if (this.settings.includeImages) {
+			new Setting(contentEl)
+				.setName("Figures")
+				.setDesc("Crops the relevant figures from the slides into the note.")
+				.addToggle((t) =>
+					t.setValue(options.embedImagesInNote).onChange((v) => {
+						options.embedImagesInNote = v;
+					}),
+				);
+		}
 		new Setting(contentEl)
 			.setName("Use reference books")
 			.setDesc(this.describeBooks())

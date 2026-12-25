@@ -5,7 +5,7 @@ import {
 	SummarizerSettings,
 	summarizePdfFile,
 } from "./summarizer";
-import { isGroundingPath } from "./grounding";
+import { isGroundingPath, subjectReferences } from "./grounding";
 import { SummarizeOptionsModal } from "./options-modal";
 import { currentModel } from "./llm/retired-models";
 import { ProviderModal } from "./provider-modal";
@@ -268,12 +268,26 @@ export default class SlideAutosummarizePlugin extends Plugin {
 		}).open();
 	}
 
+	/** Says once that a subject has books while the setting for them is off. */
+	private async hintUnusedBooks(file: TFile): Promise<void> {
+		const { settings } = this;
+		if (settings.groundingEnabled || settings.booksHintShown) return;
+		if (subjectReferences(file, settings.groundingFolderName).length === 0) return;
+		settings.booksHintShown = true;
+		new Notice(
+			`This subject has a “${settings.groundingFolderName}” folder, but its books are not used. To use them, turn on “Use reference books” in the settings of Slide Autosummarize.`,
+			12000,
+		);
+		await this.saveSettings();
+	}
+
 	/** Guarded entry: one run per file at a time, errors surfaced via Notice. */
 	async runForFile(file: TFile, settings = this.settings): Promise<void> {
 		if (this.running.has(file.path)) {
 			new Notice(`Already summarizing ${file.basename}…`);
 			return;
 		}
+		if (settings === this.settings) await this.hintUnusedBooks(file);
 		const controller = new AbortController();
 		const { signal } = controller;
 		let writing = false;

@@ -10,11 +10,29 @@ export const DEFAULT_SYSTEM_PROMPT = `You are a student taking excellent class n
 const GROUNDED_SOURCE_RULE =
 	"Do NOT invent content: everything must come from the slides or from the REFERENCE PASSAGES below";
 
+/** The only place where the model may go beyond the slides, so it is labelled. */
+const AI_EXPLANATION_RULES = `
+AI EXPLANATIONS (your own knowledge, always marked as such):
+When a slide asks a question without answering it, or leaves a gap that would stop a student from following it (an unexplained claim, a skipped step, an undefined symbol or term), explain it yourself in this callout, with a blank line before it:
+
+> [!info] AI: <the question or the unclear point, in a few words>
+> <the direct answer and the reason, in 1–3 sentences>
+
+Rules for AI explanations:
+- Always answer a question that the slide leaves open. Never just report it, as in "the slide asks why…".
+- If a slide in this range answers it, use that answer in the normal notes instead, without a callout.
+- Otherwise use a callout only for a real gap. Most slides need none; at most 2 per slide.
+- Everything you add from your own knowledge goes inside the callout, never in the normal notes. Do not repeat the slide in it.
+- If the answer depends on something you cannot see, or you are not sure, say so in the callout.
+- Start every line of the callout with ">". Inside it use only inline math $...$, and put FIGURE lines outside it.
+`;
+
 export function buildBatchPrompt(
 	startPage: number,
 	endPage: number,
 	customInstructions = "",
 	grounded = false,
+	aiExplanations = false,
 ): string {
 	return `Take class notes for PDF slides (pages ${startPage}–${endPage}). For EACH slide output exactly:
 
@@ -35,7 +53,7 @@ Rules for FIGURE lines:
 - Only real content figures. NEVER box plain text, bullet lists, titles, logos, page numbers or decorative backgrounds.
 - Most text-only slides have NO figures — then output no FIGURE line at all.
 - At most 5 FIGURE lines per slide.
-
+${aiExplanations ? AI_EXPLANATION_RULES : ""}
 General rules:
 - Cover every slide in the range, in order.
 - Leave out no formula: include each one on the slide, also those inside images, the general form next to a worked example, and a second variant of the same formula. Being concise applies to the wording, never to the formulas.
@@ -45,7 +63,7 @@ General rules:
 - Delimit math only with $ and $$, never with backslash-parentheses or backslash-brackets.
 - LaTeX must be valid (never use Unicode math symbols in place of LaTeX commands).
 - Output ONLY the ## <title> (<N>) sections (notes + FIGURE lines), no preamble, no postamble.
-- ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}; if a slide image is blurry, say so briefly and use the extracted text.
+- ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}${aiExplanations ? " (only the AI callouts may go beyond that)" : ""}; if a slide image is blurry, say so briefly and use the extracted text.
 ${customInstructions ? `\nAdditional instructions from the user:\n${customInstructions}\n` : ""}`.trim();
 }
 

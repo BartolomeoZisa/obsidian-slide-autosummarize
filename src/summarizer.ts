@@ -61,6 +61,10 @@ export interface SummarizerSettings {
 	includeImages: boolean;
 	/** Rewrite math delimiters that Obsidian does not render. */
 	fixMath: boolean;
+	/** Let the model answer open questions and fill gaps, in marked callouts. */
+	aiExplanations: boolean;
+	/** The user was told once that books are there but not used. */
+	booksHintShown: boolean;
 	/** Embed the LLM-picked figure crops in the note (full slides never). */
 	embedImagesInNote: boolean;
 	/** Also save full slide renders to disk (not embedded, for reference). */
@@ -110,6 +114,8 @@ export const DEFAULT_SETTINGS: SummarizerSettings = {
 	imageFolder: "Attachments/slides",
 	includeImages: true,
 	fixMath: true,
+	aiExplanations: true,
+	booksHintShown: false,
 	embedImagesInNote: true,
 	saveFullPages: false,
 	pagesPerBatch: 3,
@@ -278,8 +284,8 @@ export async function summarizePdfFile(
 		: null;
 	if (settings.groundingEnabled && !grounding) {
 		new Notice(
-			`No reference PDFs found for ${pdfFile.basename}: summarizing without grounding.`,
-			8000,
+			`No books found for ${pdfFile.basename}, so the notes use only the slides. To use books, put their PDFs in “${subjectFolder(pdfFile, settings.groundingFolderName)}”.`,
+			10000,
 		);
 	}
 	const shownPages = new Set<string>();
@@ -384,7 +390,7 @@ export async function summarizePdfFile(
 		settings.groundingBudgetChars,
 		grounding?.files.map((f) => [f.path, f.version]),
 		DEFAULT_SYSTEM_PROMPT,
-		buildBatchPrompt(1, 1, settings.customInstructions, true),
+		buildBatchPrompt(1, 1, settings.customInstructions, true, settings.aiExplanations),
 	]);
 	const earlier = await loadProgress(progressStore, pdfFile.path, fingerprint);
 	if (earlier && earlier.batches.length <= batches.length) {
@@ -416,6 +422,7 @@ export async function summarizePdfFile(
 			end,
 			settings.customInstructions,
 			passages.length > 0,
+			settings.aiExplanations,
 		);
 		const groundingSection = buildGroundingSection(passages);
 		if (groundingSection) prompt += `\n\n${groundingSection}`;
@@ -583,7 +590,7 @@ const SLIDE_FOLDER =
  * A subject's folder for notes or figures: an existing one next to the PDF or next to its
  * folder, else a new one. "NLP/Pdf/x.pdf" and "NLP/x.pdf" both give "NLP/Summary".
  */
-function subjectFolder(deck: TFile, name: string): string {
+export function subjectFolder(deck: TFile, name: string): string {
 	const dir = deck.parent;
 	const up = dir?.parent;
 	const inside = (folder: TFolder | null | undefined) =>

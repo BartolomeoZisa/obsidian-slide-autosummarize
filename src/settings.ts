@@ -336,86 +336,17 @@ export class SlideAutosummarizeSettingTab extends PluginSettingTab {
 		return [
 			...this.providerGroups(),
 			{
-				heading: "Pipeline",
+				heading: "Notes",
 				items: [
 					{
-						name: "Keep notes with each subject",
-						desc: "Notes and figures go into folders beside the subject's slides. Turn off to collect them all in one place.",
-						control: { type: "toggle", key: "notesPerSubject" },
-					},
-					{
-						name: "Summary folder name",
-						desc: "For example, slides in NLP/Pdf get their notes in NLP/Summary. Created when needed.",
-						visible: () => s().notesPerSubject,
-						control: { type: "text", key: "summaryFolderName" },
-					},
-					{
-						name: "Figure folder name",
-						desc: "For example, figures of slides in NLP/Pdf go into NLP/Attachments, in one folder per note.",
-						visible: () => s().notesPerSubject,
-						control: { type: "text", key: "figureFolderName" },
-					},
-					{
-						name: "Output folder",
-						desc: "Markdown notes are written here, one per PDF, in the same subfolders as the PDFs.",
-						visible: () => !s().notesPerSubject,
-						control: { type: "text", key: "outputFolder" },
-					},
-					{
-						name: "Image folder",
-						visible: () => !s().notesPerSubject,
-						desc: "Cropped figures live here, in the same subfolders as the PDFs, and get embedded in the note.",
-						control: { type: "text", key: "imageFolder" },
-					},
-					{
-						name: "Send slide images to the LLM",
-						desc: "Multimodal input. Required for figure detection (bounding boxes). Disable for text-only models or to save tokens.",
-						control: { type: "toggle", key: "includeImages" },
+						name: "AI explanations",
+						desc: "When a slide asks a question without answering it, or leaves something unclear, the model explains it in a box marked “AI”. These come from the model's own knowledge, so they can be wrong.",
+						control: { type: "toggle", key: "aiExplanations" },
 					},
 					{
 						name: "Embed relevant figures in the note",
 						desc: "Crops the LLM-picked figures (diagrams, charts, photos) via bounding boxes and embeds only those — never full slides.",
 						control: { type: "toggle", key: "embedImagesInNote" },
-					},
-					{
-						name: "Fix math for Obsidian",
-						desc: "Some models write formulas between backslash brackets, which Obsidian shows as plain text. This turns them into $…$ and $$…$$. Turn it off if normal text in brackets ends up as math.",
-						control: { type: "toggle", key: "fixMath" },
-					},
-					{
-						name: "Keep full slide renders",
-						desc: "Also save every rendered slide PNG to disk for reference (not embedded in the note).",
-						control: { type: "toggle", key: "saveFullPages" },
-					},
-					{
-						name: "Slides per LLM call",
-						desc: "Batch size. 2–4 keeps context tight; larger saves calls but risks truncation.",
-						control: { type: "slider", key: "pagesPerBatch", min: 1, max: 10, step: 1 },
-					},
-					{
-						name: "Render scale",
-						desc: "Higher = sharper images for the LLM, more tokens. 2.0 ≈ good default.",
-						control: { type: "slider", key: "renderScale", min: 1, max: 4, step: 0.5 },
-					},
-					{
-						name: "Temperature",
-						desc: "On = omit temperature from API calls (each provider uses its own default). Off = send the slider value. Newer OpenAI and Claude models only accept their default, so it is not sent to them.",
-						control: { type: "toggle", key: "useDefaultTemperature" },
-					},
-					{
-						name: "Custom temperature",
-						visible: () => !s().useDefaultTemperature,
-						control: { type: "slider", key: "temperature", min: 0, max: 2, step: 0.1 },
-					},
-					{
-						name: "Auto-retry on overload",
-						desc: "Retries each batch on transient errors (429, 5xx, timeouts) with exponential backoff, respecting any delay the server asks for. 0 = fail immediately.",
-						control: { type: "slider", key: "maxRetries", min: 0, max: 10, step: 1 },
-					},
-					{
-						name: "Max tokens",
-						desc: "Cap on the answer of each LLM call. OpenAI and Claude models that think first get extra room for that.",
-						control: { type: "number", key: "maxTokens", min: 1, step: 1 },
 					},
 					{
 						name: "Extra instructions",
@@ -434,21 +365,21 @@ export class SlideAutosummarizeSettingTab extends PluginSettingTab {
 				],
 			},
 			{
-				heading: "Grounding",
+				heading: "Reference books",
 				items: [
 					{
-						name: "Ground notes in reference PDFs",
-						desc: "Look up each batch of slides in your own PDFs (textbook, lecture script, papers), use the matching passages to back the notes, and cite the pages.",
+						name: "Use reference books",
+						desc: "Look up the slides in your own PDFs (textbook, lecture script, papers), and cite the pages used. Put each subject's books in a References folder beside its slides, for example NLP/References.",
 						control: { type: "toggle", key: "groundingEnabled" },
 					},
 					{
-						name: "Reference folder name",
+						name: "Book folder name",
 						desc: "Put each subject's books in a folder with this name, next to its slides or in a parent folder. Only the closest one is used.",
 						visible: () => s().groundingEnabled,
 						control: { type: "text", key: "groundingFolderName" },
 					},
 					{
-						name: "Reference PDFs for all subjects",
+						name: "Books for all subjects",
 						desc: "Optional. Extra books used for every deck: vault paths, one per line. A folder includes every PDF inside it.",
 						visible: () => s().groundingEnabled,
 						control: {
@@ -486,6 +417,90 @@ export class SlideAutosummarizeSettingTab extends PluginSettingTab {
 							max: 40000,
 							step: 2000,
 						},
+					},
+				],
+			},
+			{
+				heading: "Folders",
+				items: [
+					{
+						name: "Keep notes with each subject",
+						desc: "Notes and figures go into folders beside the subject's slides. Turn off to collect them all in one place.",
+						control: { type: "toggle", key: "notesPerSubject" },
+					},
+					{
+						name: "Summary folder name",
+						desc: "For example, slides in NLP/Pdf get their notes in NLP/Summary. Created when needed.",
+						visible: () => s().notesPerSubject,
+						control: { type: "text", key: "summaryFolderName" },
+					},
+					{
+						name: "Figure folder name",
+						desc: "For example, figures of slides in NLP/Pdf go into NLP/Attachments, in one folder per note.",
+						visible: () => s().notesPerSubject,
+						control: { type: "text", key: "figureFolderName" },
+					},
+					{
+						name: "Output folder",
+						desc: "Markdown notes are written here, one per PDF, in the same subfolders as the PDFs.",
+						visible: () => !s().notesPerSubject,
+						control: { type: "text", key: "outputFolder" },
+					},
+					{
+						name: "Image folder",
+						visible: () => !s().notesPerSubject,
+						desc: "Cropped figures live here, in the same subfolders as the PDFs, and get embedded in the note.",
+						control: { type: "text", key: "imageFolder" },
+					},
+				],
+			},
+			{
+				heading: "Advanced",
+				items: [
+					{
+						name: "Send slide images to the LLM",
+						desc: "Multimodal input. Required for figure detection (bounding boxes). Disable for text-only models or to save tokens.",
+						control: { type: "toggle", key: "includeImages" },
+					},
+					{
+						name: "Slides per LLM call",
+						desc: "Batch size. 2–4 keeps context tight; larger saves calls but risks truncation.",
+						control: { type: "slider", key: "pagesPerBatch", min: 1, max: 10, step: 1 },
+					},
+					{
+						name: "Render scale",
+						desc: "Higher = sharper images for the LLM, more tokens. 2.0 ≈ good default.",
+						control: { type: "slider", key: "renderScale", min: 1, max: 4, step: 0.5 },
+					},
+					{
+						name: "Max tokens",
+						desc: "Cap on the answer of each LLM call. OpenAI and Claude models that think first get extra room for that.",
+						control: { type: "number", key: "maxTokens", min: 1, step: 1 },
+					},
+					{
+						name: "Temperature",
+						desc: "On = omit temperature from API calls (each provider uses its own default). Off = send the slider value. Newer OpenAI and Claude models only accept their default, so it is not sent to them.",
+						control: { type: "toggle", key: "useDefaultTemperature" },
+					},
+					{
+						name: "Custom temperature",
+						visible: () => !s().useDefaultTemperature,
+						control: { type: "slider", key: "temperature", min: 0, max: 2, step: 0.1 },
+					},
+					{
+						name: "Auto-retry on overload",
+						desc: "Retries each batch on transient errors (429, 5xx, timeouts) with exponential backoff, respecting any delay the server asks for. 0 = fail immediately.",
+						control: { type: "slider", key: "maxRetries", min: 0, max: 10, step: 1 },
+					},
+					{
+						name: "Fix math for Obsidian",
+						desc: "Some models write formulas between backslash brackets, which Obsidian shows as plain text. This turns them into $…$ and $$…$$. Turn it off if normal text in brackets ends up as math.",
+						control: { type: "toggle", key: "fixMath" },
+					},
+					{
+						name: "Keep full slide renders",
+						desc: "Also save every rendered slide PNG to disk for reference (not embedded in the note).",
+						control: { type: "toggle", key: "saveFullPages" },
 					},
 				],
 			},
