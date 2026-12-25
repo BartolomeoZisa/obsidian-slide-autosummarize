@@ -20,6 +20,8 @@ When a slide asks a question without answering it, or leaves a gap that would st
 
 Rules for AI explanations:
 - Always answer a question that the slide leaves open. Never just report it, as in "the slide asks why…".
+- Answer the question the slide really asks, and do not turn it into a different one. For a yes/no question, start with the answer (Yes, No, Not necessarily…). If the following slides move to an alternative, say how it answers the question.
+- Skip topics that the slide only announces for a later lecture.
 - If a slide in this range answers it, use that answer in the normal notes instead, without a callout.
 - Otherwise use a callout only for a real gap. Most slides need none; at most 2 per slide.
 - Everything you add from your own knowledge goes inside the callout, never in the normal notes. Do not repeat the slide in it.

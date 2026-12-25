@@ -42,8 +42,9 @@ const pdfWorkerTextPlugin = {
 };
 
 /**
- * pdf.js can compile PDF functions with `new Function()`. The plugin turns
- * that off (isEvalSupported: false), so the code is unreachable: remove it, so
+ * pdf.js can compile PDF functions with `new Function()`, which the plugin turns
+ * off (isEvalSupported: false), and bundles core-js fallbacks that use
+ * `Function()`. Neither is needed: remove them, so
  * the bundle contains no dynamic code execution at all. The build fails if a
  * pdf.js update changes these snippets, rather than shipping them unnoticed.
  */
@@ -51,6 +52,9 @@ const DYNAMIC_CODE = [
 	['try{new Function("");return!0}catch{return!1}', "return!1"],
 	['if(e)return new Function("src","srcOffset","dest","destOffset",e)', ""],
 	[/try \{\s*new Function\(""\);\s*return true;\s*\} catch \{\s*return false;\s*\}/, "return false;"],
+	// core-js fallbacks for engines without globalThis or getBuiltinModule.
+	[/\bFunction\((['"])return this\1\)\(\)/, "undefined"],
+	[/\bFunction\('return require\("'\s*\+\s*\w+\s*\+\s*'"\)'\)\(\)/, "undefined"],
 ];
 
 async function readWithoutDynamicCode(file) {
@@ -58,7 +62,7 @@ async function readWithoutDynamicCode(file) {
 	for (const [snippet, replacement] of DYNAMIC_CODE) {
 		code = code.replace(snippet, replacement);
 	}
-	if (/\bnew Function\b|\beval\(/.test(code)) {
+	if (/\bnew Function\b|\beval\(|(?<![\w$.])Function\(/.test(code)) {
 		throw new Error(`Dynamic code left in ${file}: update DYNAMIC_CODE.`);
 	}
 	return code;
