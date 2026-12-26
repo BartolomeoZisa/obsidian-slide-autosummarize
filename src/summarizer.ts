@@ -27,6 +27,7 @@ import {
 import { BookCoverage } from "./coverage";
 import { Grounding, citationKey, linkCitations } from "./grounding";
 import { useDollarMath } from "./math";
+import { separateTables } from "./tables";
 import {
 	clearProgress,
 	loadProgress,
@@ -441,7 +442,8 @@ export async function summarizePdfFile(
 					label: `Batch ${n}/${batches.length} hit ${r.reason} — retry ${r.retry}/${r.maxRetries} in ${Math.max(1, Math.round(r.waitMs / 1000))}s…`,
 				}),
 		});
-		const trimmed = settings.fixMath ? useDollarMath(md.trim()) : md.trim();
+		const tidy = separateTables(md.trim());
+		const trimmed = settings.fixMath ? useDollarMath(tidy) : tidy;
 		finish({
 			notes: trimmed,
 			coverage: {

@@ -26491,12 +26491,12 @@ When a slide asks a question without answering it, or leaves a gap that would st
 
 Rules for AI explanations:
 - Always answer a question that the slide leaves open. Never just report it, as in "the slide asks why\u2026".
-- Answer the question the slide really asks, and do not turn it into a different one. For a yes/no question, start with the answer (Yes, No, Not necessarily\u2026). If the following slides move to an alternative, say how it answers the question.
+- Answer the question the slide really asks, and do not turn it into a different one. For a yes/no question, start with the answer (Yes, No, Not necessarily\u2026). Read the following slides first: they often show what the question leads to. For example, if a slide asks "Do we really need X?" and the next ones present a method without X, answer "Not necessarily", name that method and give the trade-off, instead of defending X.
 - Skip topics that the slide only announces for a later lecture.
 - If a slide in this range answers it, use that answer in the normal notes instead, without a callout.
 - Otherwise use a callout only for a real gap. Most slides need none; at most 2 per slide.
 - Everything you add from your own knowledge goes inside the callout, never in the normal notes. Do not repeat the slide in it.
-- If the answer depends on something you cannot see, or you are not sure, say so in the callout.
+- If you are not sure, say so in the callout, e.g. "Probably because\u2026".
 - Start every line of the callout with ">". Inside it use only inline math $...$, and put FIGURE lines outside it.
 `;
 function buildBatchPrompt(startPage, endPage, customInstructions = "", grounded = false, aiExplanations = false) {
@@ -26524,9 +26524,15 @@ General rules:
 - Cover every slide in the range, in order.
 - Leave out no formula: include each one on the slide, also those inside images, the general form next to a worked example, and a second variant of the same formula. Being concise applies to the wording, never to the formulas.
 - Before you answer, compare each section with its slide once more and add any formula, definition or condition that is missing. Do not mention this check.
+- Write about the subject, never about the slides: no "the slide says/shows/estimates/lists/asks/compares\u2026", no "on the earlier slide", no "is presented as\u2026", also not in captions or AI callouts. State the content itself:
+  - not "The slide estimates about 1 GB per image", but "About 1 GB per image (rough estimate)"
+  - not "The slide compares the $L_1$ and $L_2$ loss", but "$L_2$ grows quadratically, $L_1$ linearly"
+  - not "The slide points to SSD as a fix", but "SSD addresses this (next lecture)"
+  Keep what the wording carried: an estimate stays an estimate, an example an example. The only exceptions are an unreadable slide and a contradiction with a reference passage.
 - Preserve technical terms and theorem/definition names exactly.
 - Follow the notation of the slides: write formulas with the same symbols, indices, numbering and order of terms as on the slide, even if another form is more common.
 - Delimit math only with $ and $$, never with backslash-parentheses or backslash-brackets.
+- Start tables at the beginning of the line, never indented under a bullet, with a blank line before and after. Inside a table write \\vert instead of | in math.
 - LaTeX must be valid (never use Unicode math symbols in place of LaTeX commands).
 - Output ONLY the ## <title> (<N>) sections (notes + FIGURE lines), no preamble, no postamble.
 - ${grounded ? GROUNDED_SOURCE_RULE : "Do NOT invent content that is not on the slides"}${aiExplanations ? " (only the AI callouts may go beyond that)" : ""}; if a slide image is blurry, say so briefly and use the extracted text.
@@ -27738,6 +27744,28 @@ function convert(text) {
   );
 }
 
+// src/tables.ts
+var DELIMITER_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+var FENCE_RE = /^\s*(```|~~~)/;
+function separateTables(markdown) {
+  const lines = markdown.split("\n");
+  const out = [];
+  let inCode = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (FENCE_RE.test(lines[i])) inCode = !inCode;
+    const isHeader = !inCode && /^\s*\|/.test(lines[i]) && i + 1 < lines.length && DELIMITER_RE.test(lines[i + 1]);
+    if (!isHeader) {
+      out.push(lines[i]);
+      continue;
+    }
+    if (out.length > 0 && out[out.length - 1].trim() !== "") out.push("");
+    while (i < lines.length && /^\s*\|/.test(lines[i])) out.push(lines[i++].trim());
+    if (i < lines.length && lines[i].trim() !== "") out.push("");
+    i--;
+  }
+  return out.join("\n");
+}
+
 // src/progress.ts
 var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
 async function loadProgress(store, path, fingerprint) {
@@ -28058,7 +28086,8 @@ ${priorSection}`;
         label: `Batch ${n}/${batches.length} hit ${r.reason} \u2014 retry ${r.retry}/${r.maxRetries} in ${Math.max(1, Math.round(r.waitMs / 1e3))}s\u2026`
       })
     });
-    const trimmed = settings.fixMath ? useDollarMath(md.trim()) : md.trim();
+    const tidy = separateTables(md.trim());
+    const trimmed = settings.fixMath ? useDollarMath(tidy) : tidy;
     finish({
       notes: trimmed,
       coverage: {
