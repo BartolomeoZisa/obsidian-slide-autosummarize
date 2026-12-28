@@ -1,9 +1,9 @@
 {
 	"id": "slide-autosummarize",
 	"name": "Slide Autosummarize",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"minAppVersion": "1.4.0",
-	"description": "Auto-summarize PDF slide decks into study-ready Markdown class notes with LaTeX equations and LLM-picked figure crops. Providers: Gemini, OpenAI, Anthropic, Ollama.",
+	"description": "Turn lecture slides into notes you can actually study from, with key points, formulas, figures and links to your textbook pages. Works with Gemini, OpenAI, Anthropic and Ollama.",
 	"author": "Bartolomeo Zisa",
 	"authorUrl": "https://github.com/BartolomeoZisa",
 	"isDesktopOnly": false
